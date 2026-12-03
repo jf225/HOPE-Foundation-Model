@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from timescale_aggregation import aggregate_time_steps
 
 folder_path = Path("data") / "raw"
 
