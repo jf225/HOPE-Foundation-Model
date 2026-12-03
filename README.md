@@ -13,14 +13,14 @@ Finished:
 - CMS Adaptive Gating
 - CMS MLP inversion
 - MLP Inversion Unit Tests
-
-Todo:  
 - Unit test data downloader
 - Unit test embed
-- Unit test Classification (I think)
+- Unit test Classification
+- Timescale Modification (Check the ucr data, most are too short for this to be viable)
+
+Todo:  
 - Train and test baseline model for initial results
 - CMS Adaptive Gating Unit Tests
-- Timescale Modification (Check the ucr data, most are probably too short for this to be viable)
 
 Stretch Goals:
 - Timeseries Forecasting
