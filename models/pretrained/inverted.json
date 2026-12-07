@@ -1,0 +1,16 @@
+{
+  "series_length": 256,
+  "patch_length": 8,
+  "dim": 128,
+  "memory_chunk_size": 8,
+  "cms_intervals": [
+    16,
+    8,
+    4,
+    2,
+    1
+  ],
+  "cms_hidden_dims": [
+    640
+  ]
+}
