@@ -91,7 +91,7 @@ class AdaptiveCMSOptimizer:
         if not self.modules:
             raise ValueError("need at least one CMS module")
         self.update_rates = self.modules[0].update_rates
-        if any(m.update_rates != self.update_rates for m in self.modules):
+        if any(not torch.equal(m.update_rates, self.update_rates) for m in self.modules):
             raise ValueError("all CMS modules must share the same update_rates")
         n_levels = len(self.update_rates)
         if isinstance(lrs, (int, float)): # If there is only one learning rate, convert it into a list of length n_levels with every element containing the learning rate.
@@ -106,6 +106,9 @@ class AdaptiveCMSOptimizer:
         self.min_rate = min_rate
         self.max_rate = max_rate
         self.accept_tol = accept_tol
+        # The inverted CMS has its intervals largest first, which changes the limits in propose()
+        rates = [int(r) for r in self.update_rates]
+        self.descending = rates != sorted(rates)
  
         self.step_count = 0
         self.since_update = [0] * n_levels  # The number of steps accumulated by each level since it last fired.
@@ -188,10 +191,15 @@ class AdaptiveCMSOptimizer:
         for _ in range(n): # For every update rate
             level = self.level_ptr # Determine the current level we are going to check.
             self.level_ptr = (self.level_ptr + 1) % n # Set the new level to be the next one down (If nothing is changed, the loop will continue).
-            old = self.update_rates[level]
+            old = int(self.update_rates[level])
             # Determine the maximum and minimum possible rate change.
-            lo = max(self.min_rate, self.update_rates[level - 1]) if level > 0 else self.min_rate 
-            hi = self.update_rates[level + 1] if level < n - 1 else self.max_rate
+            # Each level has to stay between the levels next to it. For the inverted CMS the next level
+            # is the smaller one, so the two limits swap.
+            before = int(self.update_rates[level - 1]) if level > 0 else None
+            after = int(self.update_rates[level + 1]) if level < n - 1 else None
+            lo, hi = (after, before) if self.descending else (before, after)
+            lo = self.min_rate if lo is None else max(self.min_rate, lo)
+            hi = self.max_rate if hi is None else hi
             if self.max_rate is not None:
                 hi = self.max_rate if hi is None else min(hi, self.max_rate)
             for direction in (self.direction[level], -self.direction[level]): # For both possible directions (Does this work?)
@@ -216,7 +224,7 @@ class AdaptiveCMSOptimizer:
         return {
             "step_count": self.step_count,
             "since_update": list(self.since_update),
-            "update_rates": list(self.update_rates),
+            "update_rates": [int(r) for r in self.update_rates],
             "optimizers": [opt.state_dict() for opt in self.optimizers],
             "gate_state": {
                 "direction": list(self.direction),
@@ -234,9 +242,8 @@ class AdaptiveCMSOptimizer:
             raise ValueError("state has a different number of levels")
         self.step_count = state["step_count"]
         self.since_update = list(state["since_update"])
-        self.update_rates = list(state["update_rates"])
         for m in self.modules:
-            m.set_update_rates(self.update_rates)
+            m.set_update_rates(state["update_rates"])
         for opt, s in zip(self.optimizers, state["optimizers"]):
             opt.load_state_dict(s)
         g = state["gate_state"]

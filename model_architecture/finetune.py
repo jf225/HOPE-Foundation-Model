@@ -5,6 +5,7 @@
 
 
 import csv
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,7 +20,9 @@ from hope_training import finetune, predict_classes
 
 
 # Settings
-encoder_names = ["baseline", "inverted"]   # models in models/pretrained
+# Models in models/pretrained, results go in runs/ under the same name
+encoder_names = ["adaptive_gating/adaptive", "adaptive_gating/adaptive_inverted",
+                 "adaptive_gating/baseline_more", "adaptive_gating/inverted_more"]
 head_type = "plain"                        # "plain" or "stats"
 finetune_config = FinetuneConfig()
 seeds = [0, 1, 2]
@@ -145,5 +148,11 @@ def print_summary(results_path):
 # tsfeatures starts extra processes and each one runs this file from the top
 # so the fine-tuning only starts when the file is run directly
 if __name__ == "__main__":
-    for encoder_name in encoder_names:
+    # Model names can also go on the command line, and --stats switches to the statistical head, like
+    # python model_architecture/finetune.py --stats adaptive_gating/adaptive
+    arguments = sys.argv[1:]
+    if "--stats" in arguments:
+        head_type = "stats"
+        arguments.remove("--stats")
+    for encoder_name in arguments or encoder_names:
         fine_tune_encoder(encoder_name)

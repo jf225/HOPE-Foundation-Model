@@ -13,6 +13,7 @@ from hope_config import HopeConfig, TimeSeriesConfig, save_config, load_config
 from hope_block import HopeBlock
 from CMS_module_v2 import CMSOptimizer
 from CMS_MLP_Inversion import CMS_Inverse, CMSOptimizer_Inverse
+from CMS_Adaptive_Gating_1 import CMS_Adaptive, AdaptiveCMSOptimizer
 from classification_head import HybridClassificationHead
 from hope_timeseries import PatchEmbedding
 
@@ -105,10 +106,15 @@ def build_hope_block(config=None):
                       memory_chunk_size=config.memory_chunk_size)
     if intervals != sorted(intervals):
         block.cms = CMS_Inverse(config.dim, list(config.cms_hidden_dims), intervals)
+
+    # The adaptive CMS works with the intervals either way round, smallest or largest first
+    if config.adaptive_gating:
+        block.cms = CMS_Adaptive(config.dim, list(config.cms_hidden_dims), intervals)
     return block
 
 
-def make_hope_optimizers(hope, task_modules, lr=1e-4, weight_decay=1e-2):
+def make_hope_optimizers(hope, task_modules, lr=1e-4, weight_decay=1e-2,
+                         adapt_gates=False, gate_every=0, gate_tolerance=0.0, max_interval=None):
     # Copy of make_optimizers from hope_block.py that also handles the inverted CMS and weight decay
 
     # AdamW for everything outside the CMS, which is Titans plus the embedding and heads
@@ -119,7 +125,13 @@ def make_hope_optimizers(hope, task_modules, lr=1e-4, weight_decay=1e-2):
     main_opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
     # The CMS optimizer only updates each level when it's due
-    if isinstance(hope.cms, CMS_Inverse):
+    # With adaptive gating the intervals change during pretraining, either every gate_every steps or,
+    # with gate_every 0, each time every level has updated. Fine-tuning never calls gates_step, so they stay fixed.
+    if isinstance(hope.cms, CMS_Adaptive):
+        paradigm = 0 if adapt_gates and gate_every == 0 else 1
+        cms_opt = AdaptiveCMSOptimizer(hope.cms, lrs=lr, paradigm=paradigm, max_rate=max_interval,
+                                       accept_tol=gate_tolerance, weight_decay=weight_decay)
+    elif isinstance(hope.cms, CMS_Inverse):
         cms_opt = CMSOptimizer_Inverse(hope.cms, lrs=lr, weight_decay=weight_decay)
     else:
         cms_opt = CMSOptimizer(hope.cms, lrs=lr, weight_decay=weight_decay)

@@ -14,6 +14,7 @@ import torch
 
 from hope_config import PretrainConfig, FinetuneConfig, pick_device
 from hope_models import TimeSeriesEncoder, HopeModel, Classifier, make_hope_optimizers
+from CMS_Adaptive_Gating_1 import AdaptiveCMSOptimizer
 from hope_timeseries import PatchRebuildLoss
 from contrastive_loss import ContrastiveLoss
 from timeseries_finetuning import start_head_phase, start_full_phase, classification_loss, finetune_step
@@ -39,9 +40,11 @@ def default_losses(model_config, config=None):
     }
 
 
-def make_pretraining_optimizers(encoder, losses, lr=1e-4, weight_decay=1e-2):
+def make_pretraining_optimizers(encoder, losses, lr=1e-4, weight_decay=1e-2, gate_every=0, gate_tolerance=0.0):
     # The embedding and the heads inside the losses train along with the HOPE block
-    return make_hope_optimizers(encoder.hope, [encoder.embed, *losses.values()], lr, weight_decay)
+    max_interval = getattr(encoder.config, "max_cms_interval", None)
+    return make_hope_optimizers(encoder.hope, [encoder.embed, *losses.values()], lr, weight_decay, adapt_gates=True,
+                                gate_every=gate_every, gate_tolerance=gate_tolerance, max_interval=max_interval)
 
 
 def pretrain_step(encoder, losses, x, valid_length, main_opt, cms_opt):
@@ -57,8 +60,25 @@ def pretrain_step(encoder, losses, x, valid_length, main_opt, cms_opt):
         values[name] = value.detach()
 
     main_opt.step()
-    cms_opt.step()
+
+    # The adaptive gates judge each trial interval by the loss, so they need it every step
+    if isinstance(cms_opt, AdaptiveCMSOptimizer):
+        cms_opt.step(loss=sum(value.item() for value in values.values()))
+    else:
+        cms_opt.step()
     return values
+
+
+def gate_state(encoder, cms_opt):
+    # The adaptive CMS intervals that have been kept, and the change still being tried if there is one
+    # (the current intervals include that change, but it hasn't been judged yet)
+    kept = encoder.hope.cms.update_rates.tolist()
+    trying = ""
+    if cms_opt.trial is not None:
+        level, old = cms_opt.trial
+        trying = f"level {level + 1} at {kept[level]}"
+        kept[level] = int(old)
+    return kept, trying
 
 
 def save_checkpoint(path, epoch, encoder, losses, main_opt, cms_opt):
@@ -102,7 +122,9 @@ def pretrain(encoder, x, valid_length=None, config=None, losses=None, run_folder
             raise ValueError("the default losses only work for time series, pass in losses for other data")
         losses = default_losses(encoder.config, config)
     losses = {name: loss.to(device) for name, loss in losses.items()}
-    main_opt, cms_opt = make_pretraining_optimizers(encoder, losses, config.lr, config.weight_decay)
+    main_opt, cms_opt = make_pretraining_optimizers(encoder, losses, config.lr, config.weight_decay,
+                                                    config.gate_every, config.gate_tolerance)
+    adaptive = isinstance(cms_opt, AdaptiveCMSOptimizer)
 
     # Pick up after the last finished epoch if this run was stopped before, otherwise start a new loss log
     start_epoch = 1
@@ -136,6 +158,11 @@ def pretrain(encoder, x, valid_length=None, config=None, losses=None, run_folder
             for name in losses:
                 totals[name] += values[name]
 
+            # Every gate_every steps the adaptive CMS judges the interval it's trying and maybe tries another
+            step_number = (epoch - 1) * steps_per_epoch + step + 1
+            if adaptive and config.gate_every and step_number % config.gate_every == 0:
+                cms_opt.gates_step()
+
             if config.print_every and (step + 1) % config.print_every == 0:
                 print(f"  epoch {epoch} step {step + 1}/{steps_per_epoch}")
 
@@ -143,12 +170,33 @@ def pretrain(encoder, x, valid_length=None, config=None, losses=None, run_folder
         minutes = (time.time() - started) / 60
         loss_text = ", ".join(f"{name} {value:.4f}" for name, value in averages.items())
         print(f"Epoch {epoch}/{config.epochs}: {loss_text} ({minutes:.1f} min)")
+        if adaptive:
+            kept, trying = gate_state(encoder, cms_opt)
+            print(f"  CMS intervals kept so far {kept}" + (f", still trying {trying}" if trying else ""))
 
         if run_folder is not None:
             with open(run_folder / "losses.csv", "a", newline="") as f:
                 row = [epoch] + [f"{value:.6f}" for value in averages.values()] + [f"{minutes:.2f}"]
                 csv.writer(f).writerow(row)
             save_checkpoint(run_folder / "checkpoint.pt", epoch, encoder, losses, main_opt, cms_opt)
+
+            # Keep a record of the intervals after every epoch
+            if adaptive:
+                intervals_path = run_folder / "intervals.csv"
+                is_new = not intervals_path.exists()
+                with open(intervals_path, "a", newline="") as f:
+                    writer = csv.writer(f)
+                    if is_new:
+                        levels = [f"level_{i + 1}" for i in range(len(encoder.hope.cms.blocks))]
+                        writer.writerow(["epoch", *levels, "still_trying"])
+                    writer.writerow([epoch, *kept, trying])
+
+    # A change that was still being tried when training ended is dropped, so the saved model
+    # only uses intervals that were kept
+    if adaptive and cms_opt.trial is not None:
+        level, old = cms_opt.trial
+        cms_opt.set_rate(level, int(old))
+        cms_opt.trial = None
 
 
 # Fine-tuning

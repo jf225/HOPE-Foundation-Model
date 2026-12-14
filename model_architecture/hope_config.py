@@ -19,6 +19,10 @@ class HopeConfig:
     cms_intervals: tuple = (1, 2, 4, 8, 16)
     cms_hidden_dims: tuple = (640,)
 
+    # Adaptive gating lets pretraining search for better CMS intervals, up to max_cms_interval
+    adaptive_gating: bool = False
+    max_cms_interval: int = 64
+
 
 @dataclass
 class TimeSeriesConfig(HopeConfig):
@@ -40,6 +44,11 @@ class PretrainConfig:
     mask_ratio: float = 0.4         # share of patches the rebuild loss hides
     seed: int = 0
     print_every: int = 500          # steps between progress lines, 0 turns them off
+
+    # Adaptive gating only: steps between interval decisions (0 decides each time every CMS level has updated)
+    # and how much lower the average loss has to be for a new interval to be kept, as a fraction
+    gate_every: int = 250
+    gate_tolerance: float = 0.0
     device: str | None = None       # None uses the GPU if there is one
 
 
