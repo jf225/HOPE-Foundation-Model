@@ -1,0 +1,39 @@
+{
+ "args": {
+  "run_name": "video_baseline_full",
+  "data_dir": "/mnt/main/users/dsimberg/HOPE-Foundation-Model/data/eMotions",
+  "root": "/mnt/main/users/dsimberg/HOPE-Foundation-Model",
+  "feature_dir": null,
+  "dim": 128,
+  "cms_intervals": "1,2,4,8,16",
+  "hidden_dims": "640",
+  "memory_chunk_size": 8,
+  "max_tokens": 128,
+  "visual_only": false,
+  "epochs": 50,
+  "batch_size": 64,
+  "lr": 0.0001,
+  "weight_decay": 0.01,
+  "mask_ratio": 0.4,
+  "seed": 0,
+  "print_every": 500,
+  "device": null,
+  "num_workers": 4,
+  "losses": "masked,contrastive",
+  "loss_weights": ""
+ },
+ "pretrain_config": {
+  "epochs": 50,
+  "batch_size": 64,
+  "lr": 0.0001,
+  "weight_decay": 0.01,
+  "mask_ratio": 0.4,
+  "seed": 0,
+  "print_every": 500,
+  "device": "cuda"
+ },
+ "loss_weights": {
+  "masked": 1.0,
+  "contrastive": 1.0
+ }
+}
