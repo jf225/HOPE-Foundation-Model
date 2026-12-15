@@ -1,0 +1,17 @@
+{
+  "dim": 128,
+  "memory_chunk_size": 8,
+  "cms_intervals": [
+    1,
+    2,
+    4,
+    8,
+    16
+  ],
+  "cms_hidden_dims": [
+    640
+  ],
+  "visual_dim": 768,
+  "audio_dim": 64,
+  "max_tokens": 128
+}
